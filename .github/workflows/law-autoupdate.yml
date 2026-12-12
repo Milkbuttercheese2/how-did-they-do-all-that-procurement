@@ -40,7 +40,7 @@ jobs:
         id: dependencies
       - name: Install korean-law CLI
         id: cli
-        run: npm install -g korean-law-mcp@4.7.5
+        run: npm install -g korean-law-mcp@4.15.45
       - name: Refresh full-text law cache (개정본 수신)
         id: cache
         run: node scripts/fetch-law-cache.mjs
