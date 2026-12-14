@@ -48,7 +48,7 @@ async function runCli(args) {
     );
     return { ok: true, output: stdout };
   } catch (error) {
-    // korean-law-mcp 4.7.5 already retries network calls. Do not multiply them here.
+    // korean-law-mcp already retries network calls. Do not multiply them here.
     const output = scrubError([
       `CLI ${args[0]} failed (code=${error.code ?? "?"}, signal=${error.signal ?? "-"}, killed=${Boolean(error.killed)}, timeout=${timeoutMs}ms)`,
       error.message,

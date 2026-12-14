@@ -54,7 +54,7 @@
     "tailwindcss": "^4",
     "typescript": "^5",
     "wrangler": "^4.112.0",
-    "korean-law-mcp": "4.7.5"
+    "korean-law-mcp": "4.15.45"
   },
   "overrides": {
     "next": {
