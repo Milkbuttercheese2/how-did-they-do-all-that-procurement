@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { atomicWriteFile, fetchWithRetry, isMain, runLawCli, scrubError } from "./lib/law-update.mjs";
+import { atomicWriteFile, isMain, runLawCli, scrubError } from "./lib/law-update.mjs";
 
 const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DATA_DIR = path.join(REPO_DIR, "data", "institutions");
@@ -39,14 +39,27 @@ function extractHang(body, n) {
   return body.slice(start, end).trim();
 }
 
-async function fetchAdminRuleFull(serial, oc = process.env.LAW_OC) {
-  const url = `https://www.law.go.kr/DRF/lawService.do?OC=${encodeURIComponent(oc)}&target=admrul&ID=${serial}&type=JSON`;
-  const json = await fetchWithRetry(url);
-  const articles = json?.AdmRulService?.["조문내용"];
-  if (!Array.isArray(articles) || !articles.every((line) => typeof line === "string")) {
-    throw new Error("행정규칙 전문 응답 구조가 올바르지 않음");
+// 50,000자에서 잘리는 대형 행정규칙은 CLI의 page 보기로 전문을 이어 받는다.
+// (예전에는 lawService.do?target=admrul&type=JSON 을 직접 불렀으나, 이 호출은
+// 실행 서버 IP가 계정에 등록돼 있지 않으면 조문 대신 오류 문구를 돌려줘
+// "응답 구조가 올바르지 않음"으로 실패했다. CLI 경로는 같은 러너에서 정상 동작한다.)
+// 각 페이지는 줄 경계에서 잘린 겹치지 않는 조각이므로 그대로 이어 붙이면 전문이 된다.
+const PAGE_LABEL = /^\[페이지 (\d+)\/(\d+)\]$/m;
+export async function fetchAdminRuleFullByPages(serial, runCli = runLawCli, { maxPages = 40 } = {}) {
+  const parts = [];
+  let total = 1;
+  for (let page = 1; page <= total; page += 1) {
+    const out = await runCli(["get_admin_rule", "--id", String(serial), "--page", String(page)]);
+    if (/응답이 너무 길어|too long/i.test(out)) throw new Error("행정규칙 페이지 응답이 잘림");
+    const m = out.match(PAGE_LABEL);
+    if (!m || Number(m[1]) !== page) throw new Error("행정규칙 페이지 응답 구조가 올바르지 않음");
+    total = Number(m[2]);
+    if (!(total >= 1) || total > maxPages) throw new Error(`행정규칙 페이지 수가 비정상: ${m[2]}`);
+    let body = out.slice(m.index + m[0].length).replace(/^\n※[^\n]*/, "");
+    body = body.replace(/\n*▶ 다음: page:\d+\s*$/, "").trim();
+    if (body) parts.push(body);
   }
-  const text = articles.join("\n");
+  const text = parts.join("\n");
   if (!/제\s*\d+\s*조/.test(text)) throw new Error("행정규칙 전문에 조문이 없음");
   return text;
 }
@@ -119,7 +132,7 @@ function chunk(arr, n) {
   return out;
 }
 
-export async function processFile(file, { dataDir = DATA_DIR, runCli = runLawCli, fetchFull = fetchAdminRuleFull } = {}) {
+export async function processFile(file, { dataDir = DATA_DIR, runCli = runLawCli, fetchFull = (serial) => fetchAdminRuleFullByPages(serial, runCli) } = {}) {
   const p = path.join(dataDir, file);
   const d = JSON.parse(fs.readFileSync(p, "utf8"));
   const verification = d.verification;

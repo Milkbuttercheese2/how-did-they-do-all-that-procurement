@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { atomicWriteFile, fetchWithRetry, resolveCli, runLawCli, scrubError } from "./lib/law-update.mjs";
-import { main, processFile } from "./populate-article-texts.mjs";
+import { fetchAdminRuleFullByPages, main, processFile } from "./populate-article-texts.mjs";
 
 function fixture(t, sources = [{ law: "테스트법", mst: "123" }], bases = ["제1조", "제2조"]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "law-update-test-"));
@@ -238,4 +238,28 @@ test("atomic writes replace successfully and leave no temporary file", (t) => {
 test("errors scrub credentials and complete request URLs", () => {
   const result = scrubError("failed https://www.law.go.kr/DRF?OC=abc%2Bdef OC=abc+def abc+def", ["abc+def"]);
   assert.doesNotMatch(result, /https|abc/);
+});
+
+test("truncated admin rule is recovered by paging through the CLI", async (t) => {
+  const f = fixture(t, [{ law: "테스트법", adminRuleSerial: "123" }]);
+  const head = "행정규칙명: 테스트법\n발령: 제1호\n\n";
+  const pages = [
+    `${head}[페이지 1/2]\n\n제1조(목적)\n첫 조문 본문\n\n▶ 다음: page:2\n`,
+    `${head}[페이지 2/2]\n\n제2조(정의)\n완전한 마지막 조문\n`,
+  ];
+  const calls = [];
+  const runCli = (args) => {
+    calls.push(args);
+    const i = args.indexOf("--page");
+    return i === -1 ? `${output}\n응답이 너무 길어` : pages[Number(args[i + 1]) - 1];
+  };
+  await processFile("test.json", { dataDir: f.dir, runCli });
+  const texts = JSON.parse(fs.readFileSync(f.file, "utf8")).verification.articleTexts;
+  assert.equal(texts["테스트법::제1조"].text, "첫 조문 본문");
+  assert.equal(texts["테스트법::제2조"].text, "완전한 마지막 조문");
+  assert.deepEqual(calls.slice(1).map((a) => a.at(-1)), ["1", "2"]);
+});
+
+test("admin-rule paging rejects output without a page label", async () => {
+  await assert.rejects(fetchAdminRuleFullByPages("123", () => "제1조(목적)\n본문"), /구조가 올바르지 않음/);
 });
