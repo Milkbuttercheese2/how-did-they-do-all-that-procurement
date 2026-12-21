@@ -86,6 +86,27 @@ test("HTML is a failure, not an empty search or a fallback trigger", async () =>
   assert.equal(calls, 1);
 });
 
+test("malformed JSON shape is retried, then succeeds", async () => {
+  let calls = 0;
+  const found = await listAnnexes(law, { ...requestOptions, fetchImpl: async () => response(++calls < 3 ? { error: "temporary" } : payload(row())) });
+  assert.equal(calls, 3);
+  assert.equal(found.rows.length, 1);
+});
+
+test("persistent malformed shape fails with a scrubbed body preview", async () => {
+  let calls = 0;
+  await assert.rejects(
+    listAnnexes(law, { ...requestOptions, fetchImpl: async () => { calls += 1; return response({ error: "denied", detail: "OC=fixture-key" }); } }),
+    (error) => {
+      assert.match(error.message, /별표 응답 루트가 올바르지 않음 \(target=licbyl, page=1\)/);
+      assert.match(error.message, /denied/);
+      assert.equal(error.message.includes("fixture-key"), false);
+      return true;
+    },
+  );
+  assert.equal(calls, 3);
+});
+
 test("paginated searches require every page and stable totals", async () => {
   const first = Array.from({ length: 100 }, (_, i) => row({ 별표일련번호: String(i) }));
   const calls = [];
