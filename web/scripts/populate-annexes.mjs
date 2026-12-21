@@ -77,11 +77,24 @@ function countValue(value) {
   return count;
 }
 
+// 응답 형태가 예상과 다를 때 원인(인증 거부인지, API 오류 응답인지, 스키마
+// 변경인지)을 로그만으로 가릴 수 있게 본문 앞부분을 남긴다. OC 인증키는
+// scrubError가 가리고, 길이도 잘라 로그를 오염시키지 않는다.
+function payloadPreview(payload) {
+  let text;
+  try {
+    text = JSON.stringify(payload) ?? String(payload);
+  } catch {
+    text = String(payload);
+  }
+  return scrubError(new Error(text.slice(0, 500)));
+}
+
 // 지정된 루트와 행 키만 인정한다. 오류 객체나 엉뚱한 배열을 0건으로 취급하지 않는다.
 export function parseAnnexPage(payload, target, page = 1) {
   const spec = TARGETS.find((entry) => entry.target === target);
   if (!spec || !isRecord(payload) || !isRecord(payload[spec.root])) {
-    throw new Error("별표 응답 루트가 올바르지 않음");
+    throw new Error(`별표 응답 루트가 올바르지 않음 (target=${target}, page=${page}): ${payloadPreview(payload)}`);
   }
   const root = payload[spec.root];
   // 나머지 문서화된 필드는 스칼라 메타데이터다. 낯선 배열/객체는 0건이 아니다.
@@ -128,8 +141,22 @@ export async function listAnnexes(lawName, { oc = process.env.LAW_OC, ...request
     for (let page = 1; page <= 20; page += 1) {
       const url = new URL(`${BASE}/lawSearch.do`);
       url.search = new URLSearchParams({ OC: oc, target: spec.target, type: "JSON", display: "100", page: String(page), search: "2", query });
-      const payload = await fetchWithRetry(url.toString(), requestOptions);
-      const { rows, total } = parseAnnexPage(payload, spec.target, page);
+      // HTTP 200에 JSON까지 왔지만 형태가 예상과 다른 응답은 API 쪽 일시
+      // 오류일 수 있어 몇 번 다시 받아본다. fetch 자체의 실패(HTML 응답,
+      // 네트워크 오류)는 fetchWithRetry가 이미 다루므로 여기서 재시도하지 않는다.
+      const sleep = requestOptions.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+      let rows;
+      let total;
+      for (let attempt = 1; ; attempt += 1) {
+        const payload = await fetchWithRetry(url.toString(), requestOptions);
+        try {
+          ({ rows, total } = parseAnnexPage(payload, spec.target, page));
+          break;
+        } catch (error) {
+          if (attempt >= 3) throw error;
+          await sleep(2000 * attempt);
+        }
+      }
       if (expectedTotal !== undefined && total !== expectedTotal) {
         throw new Error("별표 수집 중 전체 건수가 변경됨");
       }
