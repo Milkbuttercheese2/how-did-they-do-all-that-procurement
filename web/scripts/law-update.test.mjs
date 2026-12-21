@@ -263,3 +263,16 @@ test("truncated admin rule is recovered by paging through the CLI", async (t) =>
 test("admin-rule paging rejects output without a page label", async () => {
   await assert.rejects(fetchAdminRuleFullByPages("123", () => "제1조(목적)\n본문"), /구조가 올바르지 않음/);
 });
+
+test("law.go.kr requests carry Referer and a browser User-Agent; other hosts get none", async () => {
+  let seen;
+  await fetchWithRetry("https://www.law.go.kr/DRF/lawSearch.do?target=licbyl", {
+    fetchImpl: async (_url, init) => { seen = init.headers; return new Response("{}"); },
+  });
+  assert.equal(seen.referer, "https://www.law.go.kr/");
+  assert.match(seen["user-agent"], /Mozilla/);
+  await fetchWithRetry("https://files.test/source", {
+    fetchImpl: async (_url, init) => { seen = init.headers; return new Response("{}"); },
+  });
+  assert.deepEqual(seen, {});
+});
