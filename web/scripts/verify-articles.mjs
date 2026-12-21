@@ -8,6 +8,7 @@ import {
   parseArticleHeaders,
   parseArticleReferences,
 } from "./lib/article-citations.mjs";
+import { lawRequestHeaders } from "./lib/law-update.mjs";
 
 const execFileAsync = promisify(execFile);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -142,7 +143,8 @@ async function fetchAdminRuleFullText(serial) {
   if (!oc || !serial) return null;
   try {
     const params = new URLSearchParams({ OC: oc, target: "admrul", type: "JSON", ID: String(serial) });
-    const response = await fetch(`https://www.law.go.kr/DRF/lawService.do?${params.toString()}`);
+    const url = `https://www.law.go.kr/DRF/lawService.do?${params.toString()}`;
+    const response = await fetch(url, { headers: lawRequestHeaders(url) });
     if (!response.ok) return null;
     const data = await response.json();
     const lines = [];

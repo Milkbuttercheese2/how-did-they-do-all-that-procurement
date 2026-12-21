@@ -72,6 +72,19 @@ function transient(error) {
     RETRY_CODES.has(error?.cause?.code) || RETRY_STATUS.has(error?.status);
 }
 
+// 법제처 Open API(law.go.kr)는 Referer 헤더가 없으면 OC 키가 맞아도 조문·목록 대신
+// "사용자 정보 검증에 실패하였습니다 (… IP주소 및 도메인주소를 등록해 주세요)" 응답을 돌려준다.
+// Node 기본 UA도 봇으로 걸러질 수 있다. korean-law-mcp CLI와 fetch-delegation-map.mjs는
+// 이 헤더를 붙여 같은 러너에서 정상 동작하므로, 직접 호출에도 똑같이 붙인다.
+const LAW_REFERER = process.env.LAW_REFERER || "https://www.law.go.kr/";
+const LAW_USER_AGENT = process.env.LAW_USER_AGENT ||
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+export function lawRequestHeaders(url) {
+  let host = "";
+  try { host = new URL(url).hostname; } catch { return {}; }
+  return /(^|\.)law\.go\.kr$/i.test(host) ? { referer: LAW_REFERER, "user-agent": LAW_USER_AGENT } : {};
+}
+
 export async function fetchWithRetry(url, {
   fetchImpl = fetch, timeoutMs = 30_000, maxAttempts = 3,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -87,7 +100,7 @@ export async function fetchWithRetry(url, {
     try {
       return await Promise.race([
         (async () => {
-          const response = await fetchImpl(url, { signal: controller.signal });
+          const response = await fetchImpl(url, { signal: controller.signal, headers: lawRequestHeaders(url) });
           if (!response.ok) {
             // No error body/URL is copied into logs; it can include credentials.
             await response.body?.cancel();
